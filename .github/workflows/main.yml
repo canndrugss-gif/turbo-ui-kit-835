@@ -1,4 +1,4 @@
-name: Ubuntu GUI Workspace (Tailscale)
+name: Ubuntu GUI Workspace (Standalone)
 
 on:
   workflow_dispatch:
@@ -8,14 +8,7 @@ on:
         required: true
         type: choice
         default: 'xfce'
-        options:
-          - xfce
-          - lxqt
-          - mate
-      customUsername:
-        description: 'VNC Username'
-        required: false
-        default: 'lilzi'
+        options: [xfce, lxqt, mate]
       customPassword:
         description: 'VNC Password (kosong = auto random)'
         required: false
@@ -25,107 +18,54 @@ jobs:
   ubuntu-gui:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
-
     steps:
-      - name: Setup Tailscale + VNC + Desktop
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v3
+        with:
+          authkey: ${{ secrets.TS_AUTHKEY }}
+          hostname: mochy-runner
+          args: --ssh
+
+      - name: Setup VNC + Desktop
         shell: bash
         env:
-          USER_NAME: ${{ github.event.inputs.customUsername || 'lilzi' }}
           VNC_PASS: ${{ github.event.inputs.customPassword || '' }}
           DESKTOP: ${{ github.event.inputs.desktop || 'xfce' }}
         run: |
           set -e
-          echo "::add-mask::$VNC_PASS"
-
-          # Password auto random kalau kosong
           if [ -z "$VNC_PASS" ]; then
             VNC_PASS=$(openssl rand -base64 12 | tr -dc 'A-Za-z0-9' | head -c 12)
           fi
+          echo "::add-mask::$VNC_PASS"
           echo "VNC_PASS=$VNC_PASS" >> $GITHUB_ENV
 
-          # ==== Install Tailscale ====
-          curl -fsSL https://tailscale.com/install.sh | sh
-
-          # ==== Install VNC + Desktop ====
           sudo apt-get update -qq
-          sudo apt-get install -y -qq x11vnc xvfb novnc websockify net-tools
-
+          sudo apt-get install -y -qq x11vnc xvfb novnc websockify net-tools dbus-x11
           case "$DESKTOP" in
-            xfce)
-              sudo apt-get install -y -qq xfce4 xfce4-goodies dbus-x11
-              ;;
-            lxqt)
-              sudo apt-get install -y -qq lxqt-core lxqt-session dbus-x11
-              ;;
-            mate)
-              sudo apt-get install -y -qq mate-core mate-desktop-environment dbus-x11
-              ;;
+            xfce) sudo apt-get install -y -qq xfce4 xfce4-goodies ;;
+            lxqt) sudo apt-get install -y -qq lxqt-core lxqt-session ;;
+            mate) sudo apt-get install -y -qq mate-core mate-desktop-environment ;;
           esac
 
-          # ==== Tailscale up (auth URL mode) ====
-          echo "=========================================="
-          echo "TAILSCALE LOGIN URL — buka di browser:"
-          echo "=========================================="
-          sudo tailscale up --hostname="thyo-$(hostname)-$(date +%s)" --accept-routes 2>&1 | tee /tmp/ts_up.log &
-          TS_PID=$!
-
-          # Tunggu URL muncul di log
-          for i in $(seq 1 30); do
-            if grep -q "https://login.tailscale.com" /tmp/ts_up.log 2>/dev/null; then
-              break
-            fi
-            sleep 1
-          done
-
-          grep -o 'https://login.tailscale.com[^ ]*' /tmp/ts_up.log | head -n1 | tee /tmp/ts_url.txt || true
-
-          echo "=========================================="
-          echo "Buka URL di atas, login, lalu tunggu."
-          echo "Setelah authorized, tailscale IP akan muncul:"
-          echo "=========================================="
-
-          # Tunggu tailscale connected (max 5 menit)
-          for i in $(seq 1 300); do
-            TS_IP=$(tailscale ip -4 2>/dev/null || true)
-            if [ -n "$TS_IP" ]; then
-              echo "TAILSCALE IP: $TS_IP"
-              echo "TS_IP=$TS_IP" >> $GITHUB_ENV
-              break
-            fi
-            sleep 1
-          done
-
-          if [ -z "${TS_IP:-}" ]; then
-            echo "[GAGAL] Tailscale tidak connected. Cek URL login."
-            cat /tmp/ts_up.log
-            exit 1
-          fi
-
-          # ==== Start VNC ====
           mkdir -p ~/.vnc
           x11vnc -storepasswd "$VNC_PASS" ~/.vnc/passwd
 
           Xvfb :1 -screen 0 1280x720x24 &
           export DISPLAY=:1
-
-          if [ "$DESKTOP" = "xfce" ]; then
-            startxfce4 &
-          elif [ "$DESKTOP" = "lxqt" ]; then
-            startlxqt &
-          elif [ "$DESKTOP" = "mate" ]; then
-            mate-session &
-          fi
-
-          x11vnc -display :1 -rfbauth ~/.vnc/passwd -forever -shared -rfbport 5900 -listen 0.0.0.0 &
+          case "$DESKTOP" in
+            xfce) startxfce4 & ;;
+            lxqt) startlxqt & ;;
+            mate) mate-session & ;;
+          esac
+          sleep 3
+          x11vnc -display :1 -rfbauth ~/.vnc/passwd -forever -shared -rfbport 5900 &
           websockify --web=/usr/share/novnc/ 6080 localhost:5900 &
           sleep 2
 
           echo "=========================================="
-          echo "AKSES VNC:"
-          echo "  VNC Viewer -> ${TS_IP}:5900"
-          echo "  Password   -> $VNC_PASS"
-          echo "  noVNC      -> http://${TS_IP}:6080/vnc.html"
+          echo "Tailscale IP : $(tailscale ip -4)"
+          echo "noVNC        : http://mochy-runner:6080/vnc.html"
+          echo "VNC          : mochy-runner:5900"
+          echo "PASS         : $VNC_PASS"
           echo "=========================================="
-
-          # Keep alive
           sleep 21600
