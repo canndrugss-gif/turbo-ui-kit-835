@@ -1,161 +1,131 @@
-name: ThyoCloud Personal Workspace (Fast)
+name: Ubuntu GUI Workspace (Tailscale)
 
 on:
   workflow_dispatch:
     inputs:
-      osChoice:
-        description: 'Pilih Versi OS / Game Environment'
+      desktop:
+        description: 'Desktop Environment'
         required: true
         type: choice
-        default: 'ubuntu-xfce'
+        default: 'xfce'
         options:
-          - windows-latest
-          - windows-winrust
-          - windows-2025
-          - windows-2022
-          - tiny11
-          - ubuntu-xfce
-          - ubuntu-lxqt
-          - ubuntu-mate
-          - ubuntu-latest
-          - ubuntu-24.04
-          - ubuntu-22.04
-          - macos-15
-          - macos-26
-          - macos-15-intel
-          - macos-latest
-          - game-cxw-26.3
-          - minecraft-1.21.11
-          - minecraft-1.21.10
-          - minecraft-1.21.9
-          - minecraft-1.21.8
-          - minecraft-1.21.7
-          - minecraft-1.21.6
-          - minecraft-1.21.5
-          - minecraft-1.21.4
-          - minecraft-1.21.3
-          - minecraft-1.21.2
-          - minecraft-1.21.1
-          - minecraft-1.20.6
-          - minecraft-1.20.4
-          - minecraft-1.20.1
-          - minecraft-1.19.4
-          - minecraft-1.18.2
-          - minecraft-1.16.5
-          - minecraft-1.12.2
-          - minecraft-1.8.9
+          - xfce
+          - lxqt
+          - mate
       customUsername:
-        description: 'Username Akses (Opsional - Default: lilzi)'
+        description: 'VNC Username'
         required: false
         default: 'lilzi'
       customPassword:
-        description: 'Password Kustom (Opsional - Kosongkan untuk Acak Otomatis)'
+        description: 'VNC Password (kosong = auto random)'
         required: false
         default: ''
 
 jobs:
-  deploy-workspace:
-    runs-on: ${{ ((github.event.inputs.osChoice || 'ubuntu-xfce') == 'tiny11' && 'ubuntu-22.04') || ((github.event.inputs.osChoice || 'ubuntu-xfce') == 'windows-winrust' && 'windows-latest') || (((github.event.inputs.osChoice || 'ubuntu-xfce') == 'ubuntu-xfce' || (github.event.inputs.osChoice || 'ubuntu-xfce') == 'ubuntu-lxqt' || (github.event.inputs.osChoice || 'ubuntu-xfce') == 'ubuntu-mate' || startsWith(github.event.inputs.osChoice || 'ubuntu-xfce', 'minecraft-') || startsWith(github.event.inputs.osChoice || 'ubuntu-xfce', 'game-')) && 'ubuntu-24.04') || (github.event.inputs.osChoice || 'ubuntu-xfce') }}
+  ubuntu-gui:
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
 
     steps:
-      - name: Menghubungkan ke ThyoCloud Service (Windows)
-        if: ${{ startsWith(github.event.inputs.osChoice || 'ubuntu-xfce', 'windows') }}
-        shell: pwsh
-        env:
-          USER: ${{ github.event.inputs.customUsername || 'lilzi' }}
-          PASS: ${{ github.event.inputs.customPassword || '' }}
-          REPO: ${{ github.event.repository.name }}
-          OS_TYPE: ${{ github.event.inputs.osChoice || 'ubuntu-xfce' }}
-          TIMEOUT_MIN: '360'
-        run: |
-          if (-not [string]::IsNullOrWhiteSpace($env:PASS)) { Write-Host "::add-mask::$env:PASS" }
-          Write-Host "Environment Terpilih: $env:OS_TYPE (Batas Timer: $env:TIMEOUT_MIN Menit)"
-          Write-Host "Verifikasi Akses Fast Mode ke ThyoCloud..."
-
-          $webUrl = "https://thyo.cloud/api/get-core"
-
-          $body = @{
-            username       = $env:USER
-            password       = $env:PASS
-            repo           = $env:REPO
-            os             = $env:OS_TYPE
-            timeoutMinutes = [int]$env:TIMEOUT_MIN
-          } | ConvertTo-Json
-
-          $req = $null
-          try {
-            $req = Invoke-RestMethod -Uri $webUrl -Method Post -Body $body -ContentType "application/json"
-          } catch {
-            Write-Host "[ERROR JARINGAN] Gagal menghubungi API: $($_.Exception.Message)"
-            exit 1
-          }
-
-          if ($req.success -eq $true) {
-            Write-Host "[OK] Akses Diterima! Menyiapkan Workspace..."
-            Invoke-Expression $req.script
-          } else {
-            Write-Host "[GAGAL] $($req.message)"
-            exit 1
-          }
-
-      - name: Menghubungkan ke ThyoCloud Service (Linux / Ubuntu GUI / Tiny11 / Games)
-        if: ${{ startsWith(github.event.inputs.osChoice || 'ubuntu-xfce', 'ubuntu') || (github.event.inputs.osChoice || 'ubuntu-xfce') == 'tiny11' || startsWith(github.event.inputs.osChoice || 'ubuntu-xfce', 'minecraft-') || startsWith(github.event.inputs.osChoice || 'ubuntu-xfce', 'game-') }}
+      - name: Setup Tailscale + VNC + Desktop
         shell: bash
         env:
-          USER: ${{ github.event.inputs.customUsername || 'lilzi' }}
-          PASS: ${{ github.event.inputs.customPassword || '' }}
-          REPO: ${{ github.event.repository.name }}
-          OS_TYPE: ${{ github.event.inputs.osChoice || 'ubuntu-xfce' }}
-          TIMEOUT_MIN: '360'
+          USER_NAME: ${{ github.event.inputs.customUsername || 'lilzi' }}
+          VNC_PASS: ${{ github.event.inputs.customPassword || '' }}
+          DESKTOP: ${{ github.event.inputs.desktop || 'xfce' }}
         run: |
-          if [ -n "$PASS" ]; then echo "::add-mask::$PASS"; fi
-          echo "Environment Terpilih: $OS_TYPE (Batas Timer: $TIMEOUT_MIN Menit)"
-          echo "Verifikasi Akses Fast Mode ke ThyoCloud..."
+          set -e
+          echo "::add-mask::$VNC_PASS"
 
-          BODY=$(jq -n --arg u "$USER" --arg p "$PASS" --arg r "$REPO" --arg o "$OS_TYPE" --argjson t "$TIMEOUT_MIN" '{username: $u, password: $p, repo: $r, os: $o, timeoutMinutes: $t}')
+          # Password auto random kalau kosong
+          if [ -z "$VNC_PASS" ]; then
+            VNC_PASS=$(openssl rand -base64 12 | tr -dc 'A-Za-z0-9' | head -c 12)
+          fi
+          echo "VNC_PASS=$VNC_PASS" >> $GITHUB_ENV
 
-          RES=$(curl -sS -X POST "https://thyo.cloud/api/get-core" -H "Content-Type: application/json" -d "$BODY") || { echo "[ERROR JARINGAN] Gagal menghubungi API"; exit 1; }
+          # ==== Install Tailscale ====
+          curl -fsSL https://tailscale.com/install.sh | sh
 
-          SUCCESS=$(echo "$RES" | jq -r '.success // false')
-          if [ "$SUCCESS" = "true" ]; then
-            echo "[OK] Akses Diterima! Menyiapkan Workspace..."
-            echo "$RES" | jq -r '.script' > /tmp/thyo_ubuntu.sh
-            chmod +x /tmp/thyo_ubuntu.sh
-            trap 'rm -f /tmp/thyo_ubuntu.sh' EXIT
-            bash /tmp/thyo_ubuntu.sh
-          else
-            MSG=$(echo "$RES" | jq -r '.message // "Akses ditolak"')
-            echo "[GAGAL] $MSG"
+          # ==== Install VNC + Desktop ====
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq x11vnc xvfb novnc websockify net-tools
+
+          case "$DESKTOP" in
+            xfce)
+              sudo apt-get install -y -qq xfce4 xfce4-goodies dbus-x11
+              ;;
+            lxqt)
+              sudo apt-get install -y -qq lxqt-core lxqt-session dbus-x11
+              ;;
+            mate)
+              sudo apt-get install -y -qq mate-core mate-desktop-environment dbus-x11
+              ;;
+          esac
+
+          # ==== Tailscale up (auth URL mode) ====
+          echo "=========================================="
+          echo "TAILSCALE LOGIN URL — buka di browser:"
+          echo "=========================================="
+          sudo tailscale up --hostname="thyo-$(hostname)-$(date +%s)" --accept-routes 2>&1 | tee /tmp/ts_up.log &
+          TS_PID=$!
+
+          # Tunggu URL muncul di log
+          for i in $(seq 1 30); do
+            if grep -q "https://login.tailscale.com" /tmp/ts_up.log 2>/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+
+          grep -o 'https://login.tailscale.com[^ ]*' /tmp/ts_up.log | head -n1 | tee /tmp/ts_url.txt || true
+
+          echo "=========================================="
+          echo "Buka URL di atas, login, lalu tunggu."
+          echo "Setelah authorized, tailscale IP akan muncul:"
+          echo "=========================================="
+
+          # Tunggu tailscale connected (max 5 menit)
+          for i in $(seq 1 300); do
+            TS_IP=$(tailscale ip -4 2>/dev/null || true)
+            if [ -n "$TS_IP" ]; then
+              echo "TAILSCALE IP: $TS_IP"
+              echo "TS_IP=$TS_IP" >> $GITHUB_ENV
+              break
+            fi
+            sleep 1
+          done
+
+          if [ -z "${TS_IP:-}" ]; then
+            echo "[GAGAL] Tailscale tidak connected. Cek URL login."
+            cat /tmp/ts_up.log
             exit 1
           fi
 
-      - name: Menghubungkan ke ThyoCloud Service (macOS VNC)
-        if: ${{ startsWith(github.event.inputs.osChoice || 'ubuntu-xfce', 'macos') }}
-        shell: bash
-        env:
-          USER: ${{ github.event.inputs.customUsername || 'lilzi' }}
-          PASS: ${{ github.event.inputs.customPassword || '' }}
-          REPO: ${{ github.event.repository.name }}
-          OS_TYPE: ${{ github.event.inputs.osChoice || 'ubuntu-xfce' }}
-          TIMEOUT_MIN: '360'
-        run: |
-          if [ -n "$PASS" ]; then echo "::add-mask::$PASS"; fi
-          echo "Environment Terpilih: $OS_TYPE (Batas Timer: $TIMEOUT_MIN Menit)"
-          echo "Verifikasi Akses Fast Mode ke ThyoCloud..."
+          # ==== Start VNC ====
+          mkdir -p ~/.vnc
+          x11vnc -storepasswd "$VNC_PASS" ~/.vnc/passwd
 
-          BODY=$(USER="$USER" PASS="$PASS" REPO="$REPO" OS_TYPE="$OS_TYPE" TIMEOUT_MIN="$TIMEOUT_MIN" python3 -c 'import json,os; print(json.dumps({"username":os.environ.get("USER","thyocloud"),"password":os.environ.get("PASS",""),"repo":os.environ.get("REPO",""),"os":os.environ.get("OS_TYPE","macos-15"),"timeoutMinutes":int(os.environ.get("TIMEOUT_MIN","360"))}))')
+          Xvfb :1 -screen 0 1280x720x24 &
+          export DISPLAY=:1
 
-          RES=$(curl -sS -X POST "https://thyo.cloud/api/get-core" -H "Content-Type: application/json" -d "$BODY") || { echo "[ERROR JARINGAN] Gagal menghubungi API"; exit 1; }
-
-          STATUS=$(printf '%s' "$RES" | python3 -c 'import json,sys; d=json.load(sys.stdin); ok=d.get("success") is True; print("OK" if ok else d.get("message","Akses ditolak")); (open("/tmp/thyo_macos.sh","w").write(d.get("script","")) if ok else None)') || { echo "[ERROR] Respon API tidak valid"; exit 1; }
-
-          if [ "$STATUS" = "OK" ]; then
-            echo "[OK] Akses Diterima! Menyiapkan Workspace macOS..."
-            chmod +x /tmp/thyo_macos.sh
-            trap 'rm -f /tmp/thyo_macos.sh' EXIT
-            bash /tmp/thyo_macos.sh
-          else
-            echo "[GAGAL] $STATUS"
-            exit 1
+          if [ "$DESKTOP" = "xfce" ]; then
+            startxfce4 &
+          elif [ "$DESKTOP" = "lxqt" ]; then
+            startlxqt &
+          elif [ "$DESKTOP" = "mate" ]; then
+            mate-session &
           fi
+
+          x11vnc -display :1 -rfbauth ~/.vnc/passwd -forever -shared -rfbport 5900 -listen 0.0.0.0 &
+          websockify --web=/usr/share/novnc/ 6080 localhost:5900 &
+          sleep 2
+
+          echo "=========================================="
+          echo "AKSES VNC:"
+          echo "  VNC Viewer -> ${TS_IP}:5900"
+          echo "  Password   -> $VNC_PASS"
+          echo "  noVNC      -> http://${TS_IP}:6080/vnc.html"
+          echo "=========================================="
+
+          # Keep alive
+          sleep 21600
