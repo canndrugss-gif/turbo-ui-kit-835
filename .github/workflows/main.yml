@@ -10,8 +10,8 @@ on:
         default: 'xfce'
         options: [xfce, lxqt, mate]
       customPassword:
-        description: 'VNC Password (kosong = auto random)'
-        required: false
+        description: 'VNC Password (WAJIB DIISI)'
+        required: true
         default: ''
 
 jobs:
@@ -29,15 +29,11 @@ jobs:
       - name: Setup VNC + Desktop
         shell: bash
         env:
-          VNC_PASS: ${{ github.event.inputs.customPassword || '' }}
-          DESKTOP: ${{ github.event.inputs.desktop || 'xfce' }}
+          VNC_PASS: ${{ github.event.inputs.customPassword }}
+          DESKTOP: ${{ github.event.inputs.desktop }}
         run: |
           set -e
-          if [ -z "$VNC_PASS" ]; then
-            VNC_PASS=$(openssl rand -base64 12 | tr -dc 'A-Za-z0-9' | head -c 12)
-          fi
           echo "::add-mask::$VNC_PASS"
-          echo "VNC_PASS=$VNC_PASS" >> $GITHUB_ENV
 
           sudo apt-get update -qq
           sudo apt-get install -y -qq x11vnc xvfb novnc websockify net-tools dbus-x11
@@ -52,12 +48,17 @@ jobs:
 
           Xvfb :1 -screen 0 1280x720x24 &
           export DISPLAY=:1
+          sleep 2
           case "$DESKTOP" in
-            xfce) startxfce4 & ;;
-            lxqt) startlxqt & ;;
-            mate) mate-session & ;;
+            xfce) dbus-launch --exit-with-session startxfce4 > /tmp/desktop.log 2>&1 & ;;
+            lxqt) dbus-launch --exit-with-session startlxqt > /tmp/desktop.log 2>&1 & ;;
+            mate) dbus-launch --exit-with-session mate-session > /tmp/desktop.log 2>&1 & ;;
           esac
-          sleep 3
+          sleep 5
+          echo "----- desktop.log -----"
+          cat /tmp/desktop.log || true
+          echo "-----------------------"
+
           x11vnc -display :1 -rfbauth ~/.vnc/passwd -forever -shared -rfbport 5900 &
           websockify --web=/usr/share/novnc/ 6080 localhost:5900 &
           sleep 2
@@ -66,6 +67,5 @@ jobs:
           echo "Tailscale IP : $(tailscale ip -4)"
           echo "noVNC        : http://mochy-runner:6080/vnc.html"
           echo "VNC          : mochy-runner:5900"
-          echo "PASS         : $VNC_PASS"
           echo "=========================================="
           sleep 21600
